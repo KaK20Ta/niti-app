@@ -31,7 +31,6 @@ import androidx.core.app.ActivityCompat
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
-import androidx.core.graphics.Insets
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 
@@ -76,19 +75,14 @@ class MainActivity : AppCompatActivity() {
         }
         setContentView(webView)
 
+        // Передаём точные отступы: сверху оставляем прозрачный статус-бар, снизу поднимаем над системной панелью
         ViewCompat.setOnApplyWindowInsetsListener(webView) { view, windowInsets ->
             val systemBars = windowInsets.getInsets(WindowInsetsCompat.Type.systemBars())
             val ime = windowInsets.getInsets(WindowInsetsCompat.Type.ime())
             val bottomInset = maxOf(systemBars.bottom, ime.bottom)
 
             view.setPadding(systemBars.left, 0, systemBars.right, bottomInset)
-
-            WindowInsetsCompat.Builder(windowInsets)
-                .setInsets(
-                    WindowInsetsCompat.Type.systemBars(),
-                    Insets.of(systemBars.left, systemBars.top, systemBars.right, 0)
-                )
-                .build()
+            windowInsets
         }
 
         val cookieManager = CookieManager.getInstance()
@@ -116,6 +110,32 @@ class MainActivity : AppCompatActivity() {
                 }
                 startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
                 return true
+            }
+
+            override fun onPageFinished(view: WebView?, url: String?) {
+                super.onPageFinished(view, url)
+                // Гарантируем верхний отступ под прозрачный статус-бар, если safe-area-inset-top равен 0
+                val statusBarHeightPx = resources.getDimensionPixelSize(
+                    resources.getIdentifier("status_bar_height", "dimen", "android").takeIf { it > 0 } ?: 0
+                )
+                val density = resources.displayMetrics.density
+                val statusBarDp = if (statusBarHeightPx > 0) (statusBarHeightPx / density).toInt() else 28
+
+                view?.evaluateJavascript(
+                    """
+                    (function() {
+                        document.documentElement.style.setProperty('--android-status-bar', '${statusBarDp}px');
+                        var topBars = document.querySelectorAll('header, .top-bar, .navbar, [class*="header"], [class*="topBar"]');
+                        topBars.forEach(function(el) {
+                            var rect = el.getBoundingClientRect();
+                            if (rect.top < 15 && rect.height > 30 && rect.height < 120) {
+                                el.style.paddingTop = '${statusBarDp}px';
+                            }
+                        });
+                    })();
+                    """.trimIndent(),
+                    null
+                )
             }
         }
 
