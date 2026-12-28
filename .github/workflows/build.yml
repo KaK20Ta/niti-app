@@ -11,14 +11,23 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Generate Clean Manifest
+      - name: Setup App Icon & Clean Manifest
         run: |
+          mkdir -p app/src/main/res/mipmap-xxxhdpi
+          if [ -f "icon.png" ]; then
+            cp icon.png app/src/main/res/mipmap-xxxhdpi/ic_launcher.png
+            cp icon.png app/src/main/res/mipmap-xxxhdpi/ic_launcher_round.png
+          fi
           python3 -c '
+          import os
           p1 = "http://"
           p2 = "schemas."
           p3 = "android.com"
           p4 = "/apk/res/android"
           ns = p1 + p2 + p3 + p4
+          has_icon = os.path.exists("icon.png")
+          icon_attrs = """android:icon="@mipmap/ic_launcher"
+                  android:roundIcon="@mipmap/ic_launcher_round" """ if has_icon else ""
           xml = f"""<?xml version="1.0" encoding="utf-8"?>
           <manifest xmlns:android="{ns}">
               <uses-permission android:name="android.permission.INTERNET" />
@@ -28,6 +37,7 @@ jobs:
               <uses-permission android:name="android.permission.USE_BIOMETRIC" />
               <application
                   android:allowBackup="true"
+                  {icon_attrs}
                   android:label="НИТІ."
                   android:supportsRtl="true"
                   android:theme="@style/Theme.AppCompat.NoActionBar"
