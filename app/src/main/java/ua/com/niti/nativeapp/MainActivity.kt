@@ -1,11 +1,19 @@
 package ua.com.niti.nativeapp
 
+import android.Manifest
 import android.annotation.SuppressLint
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.graphics.Color
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.webkit.CookieManager
+import android.webkit.JavascriptInterface
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
@@ -17,11 +25,21 @@ import androidx.activity.SystemBarStyle
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
+import androidx.biometric.BiometricManager
+import androidx.biometric.BiometricPrompt
+import androidx.core.app.ActivityCompat
+import androidx.core.app.NotificationCompat
+import androidx.core.app.NotificationManagerCompat
+import androidx.core.content.ContextCompat
+import androidx.core.graphics.Insets
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 
 class MainActivity : AppCompatActivity() {
 
     private lateinit var webView: WebView
     private var filePathCallback: ValueCallback<Array<Uri>>? = null
+    private val channelId = "niti_messages_channel"
 
     private val fileChooserLauncher = registerForActivityResult(
         ActivityResultContracts.GetMultipleContents()
@@ -30,13 +48,26 @@ class MainActivity : AppCompatActivity() {
         filePathCallback = null
     }
 
+    private val notificationPermissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { isGranted ->
+        runOnUiThread {
+            webView.evaluateJavascript(
+                "if (window.onNitiNotificationPermissionResult) window.onNitiNotificationPermissionResult($isGranted);",
+                null
+            )
+        }
+    }
+
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
-            navigationBarStyle = SystemBarStyle.dark(Color.TRANSPARENT)
+            navigationBarStyle = SystemBarStyle.dark(Color.parseColor("#0E151F"))
         )
         super.onCreate(savedInstanceState)
+
+        createNotificationChannel()
 
         webView = WebView(this).apply {
             setBackgroundColor(Color.parseColor("#0E151F"))
@@ -44,6 +75,21 @@ class MainActivity : AppCompatActivity() {
             isHorizontalScrollBarEnabled = false
         }
         setContentView(webView)
+
+        ViewCompat.setOnApplyWindowInsetsListener(webView) { view, windowInsets ->
+            val systemBars = windowInsets.getInsets(WindowInsetsCompat.Type.systemBars())
+            val ime = windowInsets.getInsets(WindowInsetsCompat.Type.ime())
+            val bottomInset = maxOf(systemBars.bottom, ime.bottom)
+
+            view.setPadding(systemBars.left, 0, systemBars.right, bottomInset)
+
+            WindowInsetsCompat.Builder(windowInsets)
+                .setInsets(
+                    WindowInsetsCompat.Type.systemBars(),
+                    Insets.of(systemBars.left, systemBars.top, systemBars.right, 0)
+                )
+                .build()
+        }
 
         val cookieManager = CookieManager.getInstance()
         cookieManager.setAcceptCookie(true)
@@ -59,6 +105,9 @@ class MainActivity : AppCompatActivity() {
             cacheMode = WebSettings.LOAD_DEFAULT
             userAgentString = "$userAgentString NitiNativeAndroid/1.0"
         }
+
+        // Нативный мост для сайта: отпечаток пальца и уведомления Android
+        webView.addJavascriptInterface(NitiAndroidBridge(), "NitiAndroid")
 
         webView.webViewClient = object : WebViewClient() {
             override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
@@ -94,20 +143,113 @@ class MainActivity : AppCompatActivity() {
             }
         })
 
+        val targetUrl = intent?.getStringExtra("open_url") ?: "https://niti.com.ua"
         if (savedInstanceState == null) {
-            webView.loadUrl("https://niti.com.ua")
+            webView.loadUrl(targetUrl)
         } else {
             webView.restoreState(savedInstanceState)
         }
     }
 
-    override fun onSaveInstanceState(outState: Bundle) {
-        super.onSaveInstanceState(outState)
-        webView.saveState(outState)
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        val url = intent.getStringExtra("open_url")
+        if (!url.isNullOrEmpty()) {
+            webView.loadUrl(url)
+        }
     }
 
-    override fun onPause() {
-        super.onPause()
-        CookieManager.getInstance().flush()
+    private fun createNotificationChannel() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val channel = NotificationChannel(
+                channelId,
+                "Сповіщення НИТІ.",
+                NotificationManager.IMPORTANCE_HIGH
+            ).apply {
+                description = "Повідомлення, лайки та події в НИТІ."
+                enableVibration(true)
+            }
+            val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            manager.createNotificationChannel(channel)
+        }
     }
-}
+
+    inner class NitiAndroidBridge {
+
+        @JavascriptInterface
+        fun isBiometricAvailable(): Boolean {
+            val biometricManager = BiometricManager.from(this@MainActivity)
+            val canAuth = biometricManager.canAuthenticate(
+                BiometricManager.Authenticators.BIOMETRIC_STRONG or
+                BiometricManager.Authenticators.BIOMETRIC_WEAK
+            )
+            return canAuth == BiometricManager.BIOMETRIC_SUCCESS
+        }
+
+        @JavascriptInterface
+        fun authenticateBiometric() {
+            runOnUiThread {
+                val executor = ContextCompat.getMainExecutor(this@MainActivity)
+                val biometricPrompt = BiometricPrompt(
+                    this@MainActivity,
+                    executor,
+                    object : BiometricPrompt.AuthenticationCallback() {
+                        override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
+                            super.onAuthenticationSucceeded(result)
+                            webView.evaluateJavascript(
+                                "if (window.onNitiBiometricSuccess) window.onNitiBiometricSuccess();",
+                                null
+                            )
+                        }
+
+                        override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
+                            super.onAuthenticationError(errorCode, errString)
+                            webView.evaluateJavascript(
+                                "if (window.onNitiBiometricError) window.onNitiBiometricError();",
+                                null
+                            )
+                        }
+                    }
+                )
+
+                val promptInfo = BiometricPrompt.PromptInfo.Builder()
+                    .setTitle("Вхід у НИТІ.")
+                    .setSubtitle("Підтвердіть особу за допомогою відбитка пальця")
+                    .setNegativeButtonText("Ввести PIN-код")
+                    .build()
+
+                biometricPrompt.authenticate(promptInfo)
+            }
+        }
+
+        @JavascriptInterface
+        fun isNotificationPermissionGranted(): Boolean {
+            return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                ContextCompat.checkSelfPermission(
+                    this@MainActivity,
+                    Manifest.permission.POST_NOTIFICATIONS
+                ) == PackageManager.PERMISSION_GRANTED
+            } else {
+                true
+            }
+        }
+
+        @JavascriptInterface
+        fun requestNotificationPermission() {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+            } else {
+                runOnUiThread {
+                    webView.evaluateJavascript(
+                        "if (window.onNitiNotificationPermissionResult) window.onNitiNotificationPermissionResult(true);",
+                        null
+                    )
+                }
+            }
+        }
+
+        @JavascriptInterface
+        fun showNotification(title: String, body: String, url: String?) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                ActivityCompat.checkSelfPermission(
+                    this@MainActivity,
