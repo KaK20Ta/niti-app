@@ -34,11 +34,9 @@ import androidx.core.content.ContextCompat
 import androidx.core.graphics.Insets
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
-import androidx.swiperefreshlayout.widget.SwipeRefreshLayout
 
 class MainActivity : AppCompatActivity() {
 
-    private lateinit var swipeRefresh: SwipeRefreshLayout
     private lateinit var webView: WebView
     private var filePathCallback: ValueCallback<Array<Uri>>? = null
     private val channelId = "niti_messages_channel"
@@ -71,25 +69,14 @@ class MainActivity : AppCompatActivity() {
 
         createNotificationChannel()
 
-        swipeRefresh = SwipeRefreshLayout(this).apply {
-            setColorSchemeColors(Color.parseColor("#3B82F6"), Color.parseColor("#F59E0B"))
-            setProgressBackgroundColorSchemeColor(Color.parseColor("#16202E"))
-        }
-
         webView = WebView(this).apply {
             setBackgroundColor(Color.parseColor("#0E151F"))
             isVerticalScrollBarEnabled = false
             isHorizontalScrollBarEnabled = false
         }
+        setContentView(webView)
 
-        swipeRefresh.addView(webView)
-        setContentView(swipeRefresh)
-
-        swipeRefresh.setOnRefreshListener {
-            webView.reload()
-        }
-
-        ViewCompat.setOnApplyWindowInsetsListener(swipeRefresh) { view, windowInsets ->
+        ViewCompat.setOnApplyWindowInsetsListener(webView) { view, windowInsets ->
             val systemBars = windowInsets.getInsets(WindowInsetsCompat.Type.systemBars())
             val ime = windowInsets.getInsets(WindowInsetsCompat.Type.ime())
             val bottomInset = maxOf(systemBars.bottom, ime.bottom)
@@ -129,11 +116,6 @@ class MainActivity : AppCompatActivity() {
                 }
                 startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
                 return true
-            }
-
-            override fun onPageFinished(view: WebView?, url: String?) {
-                super.onPageFinished(view, url)
-                swipeRefresh.isRefreshing = false
             }
         }
 
@@ -192,13 +174,6 @@ class MainActivity : AppCompatActivity() {
     }
 
     inner class NitiAndroidBridge {
-
-        @JavascriptInterface
-        fun setSwipeRefreshEnabled(enabled: Boolean) {
-            runOnUiThread {
-                swipeRefresh.isEnabled = enabled
-            }
-        }
 
         @JavascriptInterface
         fun isBiometricAvailable(): Boolean {
